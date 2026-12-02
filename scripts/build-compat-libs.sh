@@ -109,8 +109,8 @@ cp -a "$WORK_DIR/tss-prefix/lib"/libtss2-rc.so* "$OUT_DIR/"
 cp -a "$WORK_DIR/tss-prefix/lib"/libtss2-tcti-device.so* "$OUT_DIR/"
 cp -a "$WORK_DIR/tss-prefix/lib"/libtss2-tctildr.so* "$OUT_DIR/"
 
-# Remove static/libtool/unversioned dev symlinks not needed at runtime
-rm -f "$OUT_DIR"/*.a "$OUT_DIR"/*.la
+# Remove static/libtool/unversioned dev files (e.g. libgcc_s.so GNU ld script) not needed at runtime
+rm -f "$OUT_DIR"/*.a "$OUT_DIR"/*.la "$OUT_DIR"/*.so
 
 echo "=== Auditing every compat-lib binary for GLIBC <= 2.28 ==="
 python3 - "$OUT_DIR" <<'PYEOF'
@@ -122,6 +122,9 @@ for fn in sorted(os.listdir(out_dir)):
     p = os.path.join(out_dir, fn)
     if os.path.islink(p) or not os.path.isfile(p):
         continue
+    with open(p, "rb") as f:
+        if f.read(4) != b"\x7fELF":
+            continue
     out = subprocess.check_output(["readelf", "-V", p]).decode("utf-8", errors="replace")
     vers = sorted(set(re.findall(r"GLIBC_(\d+\.\d+(?:\.\d+)?)", out)), key=lambda s: tuple(map(int, s.split("."))))
     gt228 = [v for v in vers if tuple(map(int, v.split("."))) > (2, 28)]
