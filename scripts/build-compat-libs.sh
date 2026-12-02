@@ -17,7 +17,7 @@ mkdir -p "$WORK_DIR/conda" "$WORK_DIR/ossl-prefix" "$WORK_DIR/tss-prefix"
 
 echo "=== Environment check ==="
 uname -a
-ldd --version | head -n 1
+ldd --version | sed -n '1p'
 
 echo "=== Installing build dependencies in AlmaLinux 8 ==="
 dnf install -y --setopt=install_weak_deps=False \

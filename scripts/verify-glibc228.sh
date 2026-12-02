@@ -15,7 +15,7 @@ fi
 
 echo "=== Target Verification Environment ==="
 uname -a
-ldd --version | head -n 1
+ldd --version | sed -n '1p'
 
 echo "=== Installing standard desktop runtime libs available on AlmaLinux 8 (glibc 2.28) ==="
 dnf install -y --setopt=install_weak_deps=False \
@@ -94,7 +94,7 @@ echo "=== 3. Executing bundled binaries & loading native addons under glibc 2.28
 "$APP_DIR/resources/codex" --version
 "$APP_DIR/resources/node" -v
 "$APP_DIR/resources/cua_node/bin/node" -v
-"$APP_DIR/resources/rg" --version | head -n 1
+"$APP_DIR/resources/rg" --version | sed -n '1p'
 
 # Verify the 3 critical native addons dlopen cleanly without GLIBCXX_3.4.26 / OPENSSL_3.0.0 / libtss2 errors
 "$APP_DIR/resources/node" -e '
