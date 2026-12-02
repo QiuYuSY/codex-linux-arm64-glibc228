@@ -49,7 +49,7 @@ for root, _, files in os.walk(app_dir):
             if f.read(4) != b"\x7fELF":
                 continue
         elf_count += 1
-        out = subprocess.check_output(["readelf", "-V", p], text=True, errors="replace")
+        out = subprocess.check_output(["readelf", "-V", p]).decode("utf-8", errors="replace")
         vers = sorted(set(re.findall(r"GLIBC_(\d+\.\d+(?:\.\d+)?)", out)), key=lambda s: tuple(map(int, s.split("."))))
         gt228 = [v for v in vers if tuple(map(int, v.split("."))) > (2, 28)]
         if gt228:

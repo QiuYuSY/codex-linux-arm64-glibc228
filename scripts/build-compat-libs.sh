@@ -122,7 +122,7 @@ for fn in sorted(os.listdir(out_dir)):
     p = os.path.join(out_dir, fn)
     if os.path.islink(p) or not os.path.isfile(p):
         continue
-    out = subprocess.check_output(["readelf", "-V", p], text=True, errors="replace")
+    out = subprocess.check_output(["readelf", "-V", p]).decode("utf-8", errors="replace")
     vers = sorted(set(re.findall(r"GLIBC_(\d+\.\d+(?:\.\d+)?)", out)), key=lambda s: tuple(map(int, s.split("."))))
     gt228 = [v for v in vers if tuple(map(int, v.split("."))) > (2, 28)]
     max_v = vers[-1] if vers else "none"
