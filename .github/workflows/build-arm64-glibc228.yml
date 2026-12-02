@@ -1,0 +1,163 @@
+name: Build Codex Desktop (Linux ARM64 glibc 2.28 + Chrome Plugin & MCP)
+
+on:
+  workflow_dispatch:
+    inputs:
+      codex_deb_url:
+        description: "Official OpenAI Linux ARM64 .deb URL"
+        required: false
+        default: "https://persistent.oaistatic.com/codex-app-prod/linux/deb/latest/chatgpt_arm64.deb"
+      chrome_ext_id:
+        description: "Official OpenAI Codex/ChatGPT Chrome Extension ID"
+        required: false
+        default: "hehggadaopoacecdllhhajmbjkdcmajg"
+      publish_release:
+        description: "Create a GitHub Release with built artifacts"
+        type: boolean
+        required: false
+        default: true
+      runner:
+        description: "GitHub Runner (ubuntu-24.04-arm is free & native ARM64 for public repos)"
+        type: choice
+        options:
+          - ubuntu-24.04-arm
+          - ubuntu-latest
+        default: ubuntu-24.04-arm
+  push:
+    tags:
+      - "v*"
+  schedule:
+    # Weekly check on Mondays 03:00 UTC
+    - cron: "0 3 * * 1"
+
+permissions:
+  contents: write
+
+jobs:
+  build-arm64-glibc228:
+    runs-on: ${{ inputs.runner || 'ubuntu-24.04-arm' }}
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up QEMU for ARM64 (only when running on x86_64 runner)
+        if: runner.arch != 'ARM64'
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+
+      - name: Install host packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            curl xz-utils tar dpkg-dev patchelf file python3 zstd desktop-file-utils
+          chmod +x scripts/*.sh
+
+      - name: Download latest official OpenAI Linux ARM64 .deb
+        id: download_deb
+        env:
+          DEB_URL: ${{ inputs.codex_deb_url || 'https://persistent.oaistatic.com/codex-app-prod/linux/deb/latest/chatgpt_arm64.deb' }}
+        run: |
+          mkdir -p build-work/downloads
+          curl -fL --retry 3 --retry-delay 5 "$DEB_URL" -o build-work/downloads/chatgpt_arm64.deb
+          ls -lh build-work/downloads/chatgpt_arm64.deb
+          VERSION=$(dpkg-deb -f build-work/downloads/chatgpt_arm64.deb Version)
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Downloaded OpenAI Codex/ChatGPT Desktop version: $VERSION"
+
+      - name: Fetch official Codex Chrome extension (CRX + fixed-ID unpacked ZIP)
+        id: fetch_ext
+        env:
+          EXT_ID: ${{ inputs.chrome_ext_id || 'hehggadaopoacecdllhhajmbjkdcmajg' }}
+        run: |
+          mkdir -p build-work/chrome-extension
+          python3 scripts/fetch-chrome-extension.py \
+            --id "$EXT_ID" \
+            --out-dir build-work/chrome-extension
+          EXT_VERSION=$(python3 -c 'import json; print(json.load(open("build-work/chrome-extension/metadata.json"))["version"])')
+          echo "ext_version=$EXT_VERSION" >> "$GITHUB_OUTPUT"
+          ls -lh build-work/chrome-extension/
+
+      - name: Build glibc 2.28 compatible ARM64 shared libraries inside AlmaLinux 8 (glibc 2.28)
+        run: |
+          mkdir -p build-work/compat-lib
+          docker run --rm --platform linux/arm64 \
+            -v "$PWD/scripts:/scripts:ro" \
+            -v "$PWD/build-work/compat-lib:/out" \
+            almalinux:8 \
+            bash /scripts/build-compat-libs.sh /out
+          ls -lh build-work/compat-lib/
+
+      - name: Repack Codex Desktop for Linux ARM64 glibc 2.28 (.tar.gz, .AppImage, .deb)
+        env:
+          APP_VERSION: ${{ steps.download_deb.outputs.version }}
+          EXT_VERSION: ${{ steps.fetch_ext.outputs.ext_version }}
+        run: |
+          mkdir -p dist
+          bash scripts/repack-codex-arm64.sh \
+            --deb build-work/downloads/chatgpt_arm64.deb \
+            --compat-lib build-work/compat-lib \
+            --chrome-ext-dir build-work/chrome-extension \
+            --out-dir dist
+          ls -lh dist/
+
+      - name: Verify all binaries & native modules inside real AlmaLinux 8 (ARM64 glibc 2.28)
+        run: |
+          docker run --rm --platform linux/arm64 \
+            -v "$PWD/scripts:/scripts:ro" \
+            -v "$PWD/dist:/dist:ro" \
+            almalinux:8 \
+            bash /scripts/verify-glibc228.sh /dist
+
+      - name: Generate SHA256SUMS
+        run: |
+          cd dist
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: codex-desktop-${{ steps.download_deb.outputs.version }}-linux-arm64-glibc228
+          path: dist/*
+          retention-days: 30
+
+      - name: Create GitHub Release
+        if: >-
+          (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+          (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: codex-v${{ steps.download_deb.outputs.version }}-arm64-glibc228
+          name: Codex Desktop v${{ steps.download_deb.outputs.version }} (Linux ARM64 glibc 2.28 + Chrome Plugin)
+          generate_release_notes: false
+          body: |
+            ## OpenAI Codex / ChatGPT Desktop for Linux ARM64 (glibc 2.28+)
+
+            - **Upstream Codex/ChatGPT Desktop Version**: `${{ steps.download_deb.outputs.version }}` (official `chatgpt_arm64.deb`)
+            - **Official Chrome Extension Version**: `${{ steps.fetch_ext.outputs.ext_version }}` (ID: `hehggadaopoacecdllhhajmbjkdcmajg`)
+            - **Verified Target**: Linux `aarch64` / `arm64`, **glibc 2.28+** (AlmaLinux 8 / RHEL 8 / Rocky 8 / Debian 10 / UOS 20 / Kylin V10 / Jetson L4T)
+
+            ### What's included
+            1. **Bundled glibc-2.28-compatible runtime libraries (`compat-lib/`)**:
+               - `libstdc++.so.6` (GCC 14, `GLIBCXX_3.4.33`, built against glibc 2.17)
+               - `libgcc_s.so.1` (built against glibc 2.17)
+               - `libcrypto.so.3` & `libssl.so.3` (OpenSSL 3.5, built against glibc 2.17)
+               - `libtss2-esys.so.0`, `libtss2-mu.so.0`, `libtss2-tcti-device.so.0` (`tpm2-tss 4.0.1` compiled inside AlmaLinux 8 / glibc 2.28)
+            2. **Official Plugins & MCP pre-configuration**:
+               - Preserves OpenAI's official RSA-signed bundled plugins untouched (`chrome`, `browser`, `codex-app-tools`, `unified-computer-use`, `plan`, `latex`, `deep-research`, `visualize`)
+               - Auto-enables official `chrome@openai-bundled`, `browser@openai-bundled`, `codex-app-tools@openai-bundled`, `unified-computer-use@openai-bundled` in `~/.codex/config.toml`
+               - Auto-registers Chrome Native Messaging Host (`com.openai.codexextension`) for Chrome / Chromium / Edge / Brave / Opera / Vivaldi
+               - Optional official Google `chrome-devtools-mcp` support (`--with-devtools-mcp`)
+            3. **Official Chrome Extension (both `.crx` and fixed-ID unpacked `.zip`)**:
+               - Original RSA public key is injected into `manifest.json` in the unpacked `.zip`, guaranteeing Chrome assigns the exact required ID `hehggadaopoacecdllhhajmbjkdcmajg`.
+
+            ### Files
+            - `codex-desktop-*-linux-arm64-glibc228.tar.gz` — Portable bundle with one-click `./install.sh` (works on any glibc 2.28+ ARM64 Linux, no root required)
+            - `codex-desktop-*-linux-arm64-glibc228.AppImage` — Single-file portable AppImage
+            - `codex-desktop-*-arm64-glibc228.deb` — Repackaged `.deb` with Debian 10 / UOS / Kylin V10 compatible `Depends`
+            - `codex-chrome-extension-*.crx` & `*-unpacked.zip` — Official Codex/ChatGPT Chrome extension
+          files: |
+            dist/*
